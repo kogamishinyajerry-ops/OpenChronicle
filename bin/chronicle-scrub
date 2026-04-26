@@ -86,7 +86,7 @@ scan() {
     --exclude-dir=checkpoints \
     --exclude='.chronicle-allowlist' \
     --exclude='.chronicle-scrub-report.txt' \
-    "$regex" "$DIR" 2>/dev/null || true)"
+    -e "$regex" "$DIR" 2>/dev/null || true)"
   [[ -z "$hits" ]] && return 0
 
   while IFS= read -r line; do

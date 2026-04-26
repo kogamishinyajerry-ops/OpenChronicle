@@ -4,7 +4,7 @@
 
 set -euo pipefail
 
-VERSION="0.2.0-dev"
+VERSION="0.2.0"
 CHRONICLE_HOME="${CHRONICLE_HOME:-$HOME/.chronicle}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
