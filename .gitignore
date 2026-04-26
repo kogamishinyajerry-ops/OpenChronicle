@@ -1,0 +1,14 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+
+# Local user data — never commit your real memory corpus to this framework repo
+my-memory/
+private/
+*.local.md
+
+# Scrub reports
+.chronicle-scrub-report.txt

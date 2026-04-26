@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+# chronicle — OpenChronicle CLI
+# Portable AI memory layer. See https://github.com/kogamishinyajerry-ops/OpenChronicle
+
+set -euo pipefail
+
+VERSION="0.1.0"
+CHRONICLE_HOME="${CHRONICLE_HOME:-$HOME/.chronicle}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+usage() {
+  cat <<EOF
+chronicle v${VERSION} — portable AI memory layer
+
+USAGE
+  chronicle <command> [args]
+
+COMMANDS
+  init <dir>           Initialize a new memory corpus at <dir>
+  link <adapter>       Link the corpus into an AI CLI's memory location
+                       Adapters: claude-code, codex, gemini
+  scrub [<dir>]        Scan a corpus (or cwd) for secrets and PII
+  export <project>     Write a checkpoint stub for <project> to the corpus
+  list                 List entries in the active corpus
+  version              Print version
+  help                 Show this message
+
+ENVIRONMENT
+  CHRONICLE_HOME       Path to the active memory corpus (default: ~/.chronicle)
+
+EXAMPLES
+  chronicle init ~/my-memory
+  CHRONICLE_HOME=~/my-memory chronicle link claude-code
+  chronicle scrub
+EOF
+}
+
+cmd_init() {
+  local dir="${1:-}"
+  [[ -z "$dir" ]] && { echo "error: chronicle init <dir>" >&2; exit 2; }
+  if [[ -e "$dir" ]] && [[ -n "$(ls -A "$dir" 2>/dev/null)" ]]; then
+    echo "error: $dir exists and is non-empty" >&2; exit 1
+  fi
+  mkdir -p "$dir/checkpoints"
+  cp "$SCRIPT_DIR/../templates/MEMORY.md.tmpl" "$dir/MEMORY.md"
+  cp "$SCRIPT_DIR/../templates/memory-entry.md.tmpl" "$dir/user_role.md"
+  echo "initialized memory corpus at $dir"
+  echo "next: export CHRONICLE_HOME=$dir && chronicle link <adapter>"
+}
+
+cmd_link() {
+  local adapter="${1:-}"
+  [[ -z "$adapter" ]] && { echo "error: chronicle link <adapter>" >&2; exit 2; }
+  [[ ! -d "$CHRONICLE_HOME" ]] && { echo "error: CHRONICLE_HOME ($CHRONICLE_HOME) is not a directory" >&2; exit 1; }
+
+  case "$adapter" in
+    claude-code)
+      local target="$HOME/.claude/projects"
+      [[ ! -d "$target" ]] && { echo "error: $target not found — is Claude Code installed?" >&2; exit 1; }
+      echo "Claude Code stores per-project memory under $target/<project-slug>/memory/"
+      echo "To link an existing project, run:"
+      echo "  ln -s $CHRONICLE_HOME $target/<project-slug>/memory"
+      echo "See adapters/claude-code.md for details."
+      ;;
+    codex)
+      echo "Codex reads AGENTS.md from the project root."
+      echo "Generate one with: chronicle export-agents-md > ./AGENTS.md  (planned for v0.2)"
+      echo "See adapters/codex.md for the manual recipe."
+      ;;
+    gemini)
+      echo "Gemini CLI reads ~/.gemini/memory/ (configurable)."
+      echo "See adapters/gemini.md for the manual recipe."
+      ;;
+    *)
+      echo "error: unknown adapter '$adapter'. Known: claude-code, codex, gemini" >&2
+      exit 2
+      ;;
+  esac
+}
+
+cmd_scrub() {
+  local dir="${1:-$CHRONICLE_HOME}"
+  [[ ! -d "$dir" ]] && dir="$(pwd)"
+  exec "$SCRIPT_DIR/chronicle-scrub" "$dir"
+}
+
+cmd_export() {
+  local project="${1:-}"
+  [[ -z "$project" ]] && { echo "error: chronicle export <project>" >&2; exit 2; }
+  [[ ! -d "$CHRONICLE_HOME" ]] && { echo "error: CHRONICLE_HOME not set or invalid" >&2; exit 1; }
+
+  local ts
+  ts="$(date -u +%Y-%m-%dT%H-%M-%SZ)"
+  local out_dir="$CHRONICLE_HOME/checkpoints/$project"
+  mkdir -p "$out_dir"
+  local out="$out_dir/$ts.md"
+
+  cat > "$out" <<EOF
+---
+project: $project
+created_at: $(date -u +%Y-%m-%dT%H:%M:%SZ)
+created_by: chronicle-cli
+spec_version: 0.1
+---
+
+## Objective
+_(fill in: one sentence — what we're trying to accomplish)_
+
+## Completion criteria
+- _(bullet list of conditions for "done")_
+
+## Stable facts
+- _(things known to be true; don't re-verify unless flagged)_
+
+## Active files or sources
+- _(paths, URLs, doc IDs in scope)_
+
+## Key decisions
+- _(choices made and why)_
+
+## Rejected paths
+- _(approaches tried and discarded, with reason)_
+
+## Open risks
+- _(known unknowns or things that could break)_
+
+## Next action
+_(the single next concrete step a fresh agent should take)_
+EOF
+  echo "wrote checkpoint stub: $out"
+}
+
+cmd_list() {
+  [[ ! -d "$CHRONICLE_HOME" ]] && { echo "error: CHRONICLE_HOME not set or invalid" >&2; exit 1; }
+  echo "Memory corpus: $CHRONICLE_HOME"
+  echo
+  for type in user feedback project reference; do
+    local matches
+    matches="$(find "$CHRONICLE_HOME" -maxdepth 1 -name "${type}_*.md" 2>/dev/null | sort)"
+    if [[ -n "$matches" ]]; then
+      echo "[$type]"
+      echo "$matches" | sed "s|$CHRONICLE_HOME/||" | sed 's/^/  /'
+      echo
+    fi
+  done
+  if [[ -d "$CHRONICLE_HOME/checkpoints" ]]; then
+    echo "[checkpoints]"
+    find "$CHRONICLE_HOME/checkpoints" -name "*.md" 2>/dev/null \
+      | sed "s|$CHRONICLE_HOME/||" | sed 's/^/  /' | sort
+  fi
+}
+
+main() {
+  local cmd="${1:-help}"
+  shift || true
+  case "$cmd" in
+    init)    cmd_init "$@" ;;
+    link)    cmd_link "$@" ;;
+    scrub)   cmd_scrub "$@" ;;
+    export)  cmd_export "$@" ;;
+    list)    cmd_list "$@" ;;
+    version) echo "chronicle v${VERSION}" ;;
+    help|-h|--help) usage ;;
+    *)       echo "error: unknown command '$cmd'" >&2; usage; exit 2 ;;
+  esac
+}
+
+main "$@"
