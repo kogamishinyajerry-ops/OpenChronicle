@@ -1,4 +1,4 @@
-name: scrub-check
+name: ci
 
 on:
   pull_request:
@@ -15,3 +15,14 @@ jobs:
         run: |
           chmod +x bin/chronicle-scrub
           bin/chronicle-scrub .
+
+  bats:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install bats
+        run: sudo apt-get update && sudo apt-get install -y bats
+      - name: Run bats suite
+        run: |
+          chmod +x bin/chronicle bin/chronicle-scrub
+          bats tests/

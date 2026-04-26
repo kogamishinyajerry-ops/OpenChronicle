@@ -43,8 +43,62 @@ rsync -a --delete "$CHRONICLE_HOME/" "$HOME/.claude/projects/$SLUG/memory/"
 rsync -a "$HOME/.claude/projects/$SLUG/memory/" "$CHRONICLE_HOME/"
 ```
 
-Wire either direction into a `SessionEnd` hook in `~/.claude/settings.json`
-to make it automatic.
+Wire either direction into a `SessionEnd` hook (see below) to make it automatic.
+
+## SessionEnd hook recipes
+
+Claude Code fires `SessionEnd` hooks when a session terminates. Two useful
+patterns: scrub-on-end (catch leaked secrets before they sit in memory), and
+sync-on-end (push fresh memory back to your corpus repo).
+
+### A. Scrub on session end
+
+Add this to `~/.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "CHRONICLE_HOME=\"$HOME/.chronicle\" \"$HOME/.chronicle/bin/chronicle\" scrub --allow-pattern 'noreply@' >> \"$HOME/.chronicle/scrub.log\" 2>&1 || true"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Notes:
+- `|| true` keeps a scrub failure from breaking session shutdown — the log
+  file is the recovery channel, not a blocking error.
+- Add `--allow-pattern` for any false positives specific to your corpus
+  (Anthropic noreply emails in commit trailers are the most common).
+- `scrub.log` is append-only; rotate it yourself or `truncate -s 0` periodically.
+
+### B. Sync on session end (rsync to backup)
+
+Replace the hook command with:
+
+```bash
+rsync -a "$HOME/.claude/projects/<your-slug>/memory/" "$HOME/.chronicle/" \
+  && (cd "$HOME/.chronicle" && git add -A && git commit -m "auto-sync $(date -u +%FT%TZ)" 2>/dev/null || true)
+```
+
+This snapshots your live memory into a git repo on every session end. Combine
+with a private remote (`git push` in the same hook) for cross-machine sync.
+
+### Caveats
+
+- `SessionEnd` runs synchronously. Keep the command fast (< a few seconds);
+  don't put network rsyncs on the critical path of every session exit.
+- Test the hook by ending a session and inspecting `scrub.log` —
+  Claude Code does not surface hook errors interactively.
+- Schema verified against Claude Code as of 2026-04. If the format changes
+  upstream, see https://docs.claude.com/en/docs/claude-code/hooks.
 
 ## Compatibility notes
 

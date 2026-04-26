@@ -65,4 +65,4 @@ MIT — see [`LICENSE`](LICENSE).
 
 ## Status
 
-v0.1 — spec frozen, CLI minimal-viable, three adapters documented. Contributions welcome via issues and PRs.
+**v0.2** — full CLI surface (`init` / `link` / `scrub` / `export` / `export-agents-md` / `resume` / `list`), 37-test bats suite, scrub + tests on every PR via GitHub Actions, three adapters with working SessionEnd hook recipes. Contributions welcome via issues and PRs.

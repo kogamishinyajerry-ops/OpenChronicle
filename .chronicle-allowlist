@@ -1,0 +1,19 @@
+# OpenChronicle repo allowlist
+# Each line is a regex; matching scrub findings are exempted.
+# Comments start with # and blank lines are ignored.
+#
+# Test fixtures in tests/*.bats use synthetic tokens (all-A or EXAMPLE
+# strings) that are not real credentials. They exist to verify the
+# scrubber's own pattern matching.
+
+# Synthetic tokens used in bats fixtures — all A's after the prefix
+ghp_A+
+sk-ant-A+
+ntn_A+
+AIzaA+
+
+# AWS canonical example access key
+AKIAIOSFODNN7EXAMPLE
+
+# Empty PEM header in tests — no actual key material follows
+BEGIN RSA PRIVATE KEY
