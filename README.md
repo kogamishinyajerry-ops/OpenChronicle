@@ -25,8 +25,13 @@ OpenChronicle solves this with **one structured corpus, many adapters.**
 ```bash
 git clone https://github.com/kogamishinyajerry-ops/OpenChronicle.git ~/.chronicle
 cd ~/.chronicle && ./bin/chronicle init ~/my-memory
-./bin/chronicle link claude-code   # symlinks into ~/.claude/projects/<proj>/memory/
-./bin/chronicle scrub              # scan for secrets before any push
+export CHRONICLE_HOME=~/my-memory
+
+./bin/chronicle link claude-code                       # symlinks into ~/.claude/projects/<proj>/memory/
+./bin/chronicle scrub --allow-pattern 'noreply@'       # secret/PII gate with ad-hoc exemption
+./bin/chronicle export-agents-md --target codex --out AGENTS.md   # flatten corpus for Codex
+./bin/chronicle export demo                            # write a checkpoint stub
+./bin/chronicle resume demo                            # print latest checkpoint to stdout
 ```
 
 See [`adapters/`](adapters/) for per-CLI integration recipes and [`spec/`](spec/) for the format.

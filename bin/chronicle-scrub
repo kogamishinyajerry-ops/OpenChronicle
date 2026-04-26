@@ -4,7 +4,34 @@
 
 set -euo pipefail
 
-DIR="${1:-$(pwd)}"
+usage() {
+  cat <<EOF
+chronicle-scrub — scan a directory for secrets and PII
+
+USAGE
+  chronicle-scrub [<dir>] [--allow-pattern REGEX]...
+
+If no <dir> is given, the current working directory is used.
+--allow-pattern can be repeated; each REGEX is added to the allowlist for
+this run only (does not modify .chronicle-allowlist).
+EOF
+}
+
+DIR=""
+EXTRA_ALLOW=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --allow-pattern)
+      [[ -z "${2:-}" ]] && { echo "error: --allow-pattern requires a regex" >&2; exit 2; }
+      EXTRA_ALLOW+=("$2"); shift 2 ;;
+    --) shift; break ;;
+    -*) echo "error: unknown flag '$1'" >&2; usage >&2; exit 2 ;;
+    *)  [[ -z "$DIR" ]] && DIR="$1" || { echo "error: unexpected arg '$1'" >&2; exit 2; }
+        shift ;;
+  esac
+done
+[[ -z "$DIR" ]] && DIR="$(pwd)"
 [[ ! -d "$DIR" ]] && { echo "error: $DIR is not a directory" >&2; exit 2; }
 
 # Allowlist file (per-corpus): one regex per line, lines that match are exempt
@@ -38,6 +65,10 @@ report=""
 
 is_allowlisted() {
   local match="$1"
+  # Check ad-hoc patterns from --allow-pattern flags first
+  for pattern in "${EXTRA_ALLOW[@]+"${EXTRA_ALLOW[@]}"}"; do
+    if echo "$match" | grep -qE "$pattern"; then return 0; fi
+  done
   [[ ! -f "$ALLOWLIST" ]] && return 1
   while IFS= read -r pattern; do
     [[ -z "$pattern" || "$pattern" =~ ^# ]] && continue

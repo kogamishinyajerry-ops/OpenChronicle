@@ -4,7 +4,7 @@
 
 set -euo pipefail
 
-VERSION="0.1.0"
+VERSION="0.2.0-dev"
 CHRONICLE_HOME="${CHRONICLE_HOME:-$HOME/.chronicle}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -16,22 +16,28 @@ USAGE
   chronicle <command> [args]
 
 COMMANDS
-  init <dir>           Initialize a new memory corpus at <dir>
-  link <adapter>       Link the corpus into an AI CLI's memory location
-                       Adapters: claude-code, codex, gemini
-  scrub [<dir>]        Scan a corpus (or cwd) for secrets and PII
-  export <project>     Write a checkpoint stub for <project> to the corpus
-  list                 List entries in the active corpus
-  version              Print version
-  help                 Show this message
+  init <dir>                   Initialize a new memory corpus at <dir>
+  link <adapter>               Link the corpus into an AI CLI's memory location
+                               Adapters: claude-code, codex, gemini
+  scrub [<dir>] [--allow-pattern REGEX]...
+                               Scan a corpus (or cwd) for secrets and PII
+  export <project>             Write a checkpoint stub for <project>
+  export-agents-md [--target codex|gemini] [--out FILE]
+                               Flatten the corpus into a single AGENTS.md/GEMINI.md file
+  resume <project> [--list]    Print the most recent checkpoint for <project>
+  list                         List entries in the active corpus
+  version                      Print version
+  help                         Show this message
 
 ENVIRONMENT
-  CHRONICLE_HOME       Path to the active memory corpus (default: ~/.chronicle)
+  CHRONICLE_HOME               Path to the active memory corpus (default: ~/.chronicle)
 
 EXAMPLES
   chronicle init ~/my-memory
   CHRONICLE_HOME=~/my-memory chronicle link claude-code
-  chronicle scrub
+  chronicle scrub --allow-pattern 'noreply@anthropic.com'
+  chronicle export-agents-md --target codex --out ./AGENTS.md
+  chronicle resume my-project | pbcopy
 EOF
 }
 
@@ -79,9 +85,25 @@ cmd_link() {
 }
 
 cmd_scrub() {
-  local dir="${1:-$CHRONICLE_HOME}"
-  [[ ! -d "$dir" ]] && dir="$(pwd)"
-  exec "$SCRIPT_DIR/chronicle-scrub" "$dir"
+  # Detect whether a positional <dir> was passed; if not, default to $CHRONICLE_HOME (or cwd).
+  # Walk args while consuming --allow-pattern's value so it's not mistaken for the dir.
+  local has_dir=0
+  local i=1
+  while [[ $i -le $# ]]; do
+    local a="${!i}"
+    if [[ "$a" == "--allow-pattern" ]]; then
+      i=$((i + 2)); continue
+    fi
+    if [[ "$a" != --* ]]; then has_dir=1; break; fi
+    i=$((i + 1))
+  done
+  if [[ $has_dir -eq 0 ]]; then
+    local default_dir="$CHRONICLE_HOME"
+    [[ ! -d "$default_dir" ]] && default_dir="$(pwd)"
+    exec "$SCRIPT_DIR/chronicle-scrub" "$default_dir" "$@"
+  else
+    exec "$SCRIPT_DIR/chronicle-scrub" "$@"
+  fi
 }
 
 cmd_export() {
@@ -130,6 +152,99 @@ EOF
   echo "wrote checkpoint stub: $out"
 }
 
+cmd_export_agents_md() {
+  local target="codex" out=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --target) target="${2:-}"; shift 2 ;;
+      --out)    out="${2:-}"; shift 2 ;;
+      *)        echo "error: unknown flag '$1'" >&2; exit 2 ;;
+    esac
+  done
+  [[ ! -d "$CHRONICLE_HOME" ]] && { echo "error: CHRONICLE_HOME ($CHRONICLE_HOME) is not a directory" >&2; exit 1; }
+  case "$target" in codex|gemini) ;; *) echo "error: --target must be codex or gemini" >&2; exit 2 ;; esac
+
+  local header
+  if [[ "$target" == "codex" ]]; then
+    header="# Project agent context"
+  else
+    header="# Gemini agent context"
+  fi
+
+  local tmp
+  tmp="$(mktemp)"
+  {
+    echo "$header"
+    echo
+    echo "_Generated from OpenChronicle corpus at \`$CHRONICLE_HOME\` on $(date -u +%Y-%m-%dT%H:%M:%SZ) — do not edit by hand._"
+    echo
+
+    local found_any=0
+    for type in user feedback project reference; do
+      local files
+      files="$(find "$CHRONICLE_HOME" -maxdepth 1 -name "${type}_*.md" 2>/dev/null | sort)"
+      [[ -z "$files" ]] && continue
+      found_any=1
+      local heading
+      heading="$(echo "$type" | tr '[:lower:]' '[:upper:]')"
+      echo "## $heading"
+      echo
+      while IFS= read -r f; do
+        [[ -z "$f" ]] && continue
+        local name
+        name="$(awk '/^name:/{sub(/^name: */,""); print; exit}' "$f")"
+        [[ -z "$name" ]] && name="$(basename "$f" .md)"
+        echo "### $name"
+        echo
+        # body = everything after the second `---` line
+        awk 'BEGIN{c=0;p=0} /^---$/{c++; if(c==2){p=1; next}} p' "$f"
+        echo
+      done <<< "$files"
+    done
+
+    if [[ $found_any -eq 0 ]]; then
+      echo "_(empty corpus — add entries with files matching user_*.md, feedback_*.md, project_*.md, or reference_*.md)_"
+    fi
+  } > "$tmp"
+
+  if [[ -n "$out" ]]; then
+    mv "$tmp" "$out"
+    echo "wrote $out ($(wc -c <"$out" | tr -d ' ') bytes, target=$target)"
+  else
+    cat "$tmp"
+    rm -f "$tmp"
+  fi
+}
+
+cmd_resume() {
+  local project="" list_only=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --list) list_only=1; shift ;;
+      -*)     echo "error: unknown flag '$1'" >&2; exit 2 ;;
+      *)      project="$1"; shift ;;
+    esac
+  done
+  [[ -z "$project" ]] && { echo "error: chronicle resume <project> [--list]" >&2; exit 2; }
+  local cp_dir="$CHRONICLE_HOME/checkpoints/$project"
+  [[ ! -d "$cp_dir" ]] && { echo "error: no checkpoints found at $cp_dir" >&2; exit 1; }
+
+  if [[ $list_only -eq 1 ]]; then
+    find "$cp_dir" -maxdepth 1 -name "*.md" 2>/dev/null \
+      | sort | sed "s|$CHRONICLE_HOME/||"
+    return 0
+  fi
+
+  local latest
+  latest="$(find "$cp_dir" -maxdepth 1 -name "*.md" 2>/dev/null | sort | tail -1)"
+  [[ -z "$latest" ]] && { echo "error: no checkpoint files in $cp_dir" >&2; exit 1; }
+
+  echo "# Resuming from checkpoint: $(basename "$latest")"
+  echo "# Source: $latest"
+  echo
+  cat "$latest"
+}
+
 cmd_list() {
   [[ ! -d "$CHRONICLE_HOME" ]] && { echo "error: CHRONICLE_HOME not set or invalid" >&2; exit 1; }
   echo "Memory corpus: $CHRONICLE_HOME"
@@ -154,11 +269,13 @@ main() {
   local cmd="${1:-help}"
   shift || true
   case "$cmd" in
-    init)    cmd_init "$@" ;;
-    link)    cmd_link "$@" ;;
-    scrub)   cmd_scrub "$@" ;;
-    export)  cmd_export "$@" ;;
-    list)    cmd_list "$@" ;;
+    init)             cmd_init "$@" ;;
+    link)             cmd_link "$@" ;;
+    scrub)            cmd_scrub "$@" ;;
+    export)           cmd_export "$@" ;;
+    export-agents-md) cmd_export_agents_md "$@" ;;
+    resume)           cmd_resume "$@" ;;
+    list)             cmd_list "$@" ;;
     version) echo "chronicle v${VERSION}" ;;
     help|-h|--help) usage ;;
     *)       echo "error: unknown command '$cmd'" >&2; usage; exit 2 ;;
